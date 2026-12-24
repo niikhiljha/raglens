@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAGLens — RAG Retrieval Evaluation Lab</title>
+<meta name="description" content="Evaluate your RAG pipeline before you ship it: compare chunking strategies, hybrid BM25 + TF-IDF retrieval, Recall@k, MRR and keyword coverage on your own documents.">
+<style>
+:root{--bg:#0b0f17;--panel:#121826;--panel2:#171f31;--line:#24304a;--text:#e8edf7;--muted:#93a2bd;--accent:#5eead4;--accent2:#818cf8;--bad:#fb7185;--good:#34d399;--warn:#fbbf24}
+*{box-sizing:border-box;margin:0}
+body{background:radial-gradient(1000px 500px at 80% -10%,#1b2a4a 0,var(--bg) 55%);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:0 16px 64px}
+.wrap{max-width:1180px;margin:0 auto}
+header{padding:44px 0 8px}
+.badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:13px;color:var(--accent);background:var(--panel)}
+h1{font-size:clamp(34px,6vw,56px);letter-spacing:-.02em;margin:14px 0 8px}
+h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);max-width:760px;font-size:17px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{font-size:18px;margin-bottom:4px}
+.hint{color:var(--muted);font-size:13.5px;margin-bottom:14px}
+.doc,.query{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input,textarea,select{background:#0d1322;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 11px;font:inherit;font-size:14.5px;width:100%}
+textarea{resize:vertical;min-height:74px}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--accent2);outline-offset:1px}
+.title-input{font-weight:600;flex:1;min-width:140px}
+button{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 14px;font:inherit;font-size:14.5px;cursor:pointer}
+button:hover{border-color:var(--accent2)}
+button.primary{background:linear-gradient(90deg,#0d9488,#4f46e5);border:none;color:#fff;font-weight:650;padding:12px 20px}
+button.primary:disabled{opacity:.55;cursor:wait}
+button.small{padding:5px 10px;font-size:13px}
+button.danger:hover{border-color:var(--bad);color:var(--bad)}
+label{font-size:13.5px;color:var(--muted);display:block;margin:12px 0 5px}
+label b{color:var(--text)}
+input[type=range]{padding:0;accent-color:var(--accent)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:520px){.two{grid-template-columns:1fr}}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center}
+#status{color:var(--muted);font-size:14px}
+#status.error{color:var(--bad)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}
+.metric{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px}
+.metric .v{font-size:27px;font-weight:750;letter-spacing:-.01em}
+.metric .k{color:var(--muted);font-size:13px}
+.metric .d{font-size:13px;margin-top:2px}
+.up{color:var(--good)}.down{color:var(--bad)}.flat{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12.5px;border:1px solid var(--line)}
+.pill.hit{color:var(--good);border-color:var(--good)}
+.pill.miss{color:var(--bad);border-color:var(--bad)}
+.hitbox{background:#0d1322;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.hitbox .meta{color:var(--muted);font-size:12.5px;margin-bottom:4px}
+mark{background:#134e4a;color:var(--accent);border-radius:3px;padding:0 2px}
+details summary{cursor:pointer;color:var(--accent);font-size:14px}
+.bar-row{display:grid;grid-template-columns:150px 1fr 64px;gap:10px;align-items:center;font-size:13.5px;margin:7px 0}
+.bar-track{background:#0d1322;border:1px solid var(--line);border-radius:6px;height:16px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.bar-fill.b{background:linear-gradient(90deg,#f59e0b,#fb7185)}
+section.results{margin-top:22px;display:none}
+footer{color:var(--muted);font-size:13.5px;margin-top:36px;border-top:1px solid var(--line);padding-top:16px}
+footer a{color:var(--accent)}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="badge">GenAI · RAG · Evaluation</span>
+  <h1>RAG<span>Lens</span></h1>
+  <p class="sub">Most RAG demos never measure retrieval. RAGLens does: drop in your documents and
+  labelled questions, then compare chunking strategies and hybrid BM25 + TF-IDF retrieval with
+  Recall@k, Precision@k, Hit Rate, MRR and keyword coverage — before an LLM ever sees the context.</p>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Corpus</h2>
+    <p class="hint">Your documents. Titles matter — evaluation questions reference them as the expected source.</p>
+    <div id="docs"></div>
+    <div class="row">
+      <button id="addDoc" type="button">+ Add document</button>
+      <button id="loadSample" type="button">Load sample corpus</button>
+      <label style="margin:0"><button id="uploadBtn" type="button">Upload .txt / .md</button></label>
+      <input id="fileInput" type="file" accept=".txt,.md,text/plain,text/markdown" multiple class="hidden">
+      <button id="clearDocs" type="button" class="danger">Clear</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Evaluation questions</h2>
+    <p class="hint">Each question names the document that should be retrieved and keywords the retrieved context must contain.</p>
+    <div id="queries"></div>
+    <div class="row">
+      <button id="addQuery" type="button">+ Add question</button>
+      <button id="loadSampleQ" type="button">Load sample questions</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Pipeline config A</h2>
+    <p class="hint">The retrieval pipeline under test.</p>
+    <div id="configA"></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:16px;color:var(--text)">
+      <input type="checkbox" id="compareToggle" style="width:auto"> Compare against config B (A/B test)
+    </label>
+    <div id="configBWrap" class="hidden">
+      <h2 style="margin-top:14px">Config B</h2>
+      <div id="configB"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4 · Try one query</h2>
+    <p class="hint">Ad-hoc retrieval against the corpus using config A — see exactly which chunks your LLM would receive.</p>
+    <div class="row">
+      <input id="adhoc" placeholder="e.g. How do refunds work?" style="flex:1;min-width:180px">
+      <button id="adhocBtn" type="button" class="primary">Search</button>
+    </div>
+    <div id="adhocResults" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<div class="actions">
+  <button id="runBtn" type="button" class="primary">Run evaluation</button>
+  <button id="exportJson" type="button" disabled>Download JSON</button>
+  <button id="exportCsv" type="button" disabled>Download CSV</button>
+  <button id="copyReport" type="button" disabled>Copy Markdown report</button>
+  <span id="status" role="status"></span>
+</div>
+
+<section class="results card" id="results">
+  <h2 id="resultsTitle">Results</h2>
+  <p class="hint" id="corpusLine"></p>
+  <div class="metrics" id="metricCards"></div>
+  <div id="chart"></div>
+  <h2 style="margin:20px 0 8px">Per-question breakdown</h2>
+  <div style="overflow-x:auto"><table id="queryTable"></table></div>
+  <details style="margin-top:16px">
+    <summary>Chunk preview (first 12 chunks)</summary>
+    <div id="chunkPreview"></div>
+  </details>
+</section>
+
+<footer>
+  Built by <b>Nikhil Kumar Jha</b>, Software Engineer — Python · FastAPI · LangGraph · Graph RAG · MCP · AWS.
+  Engine: pure-Python chunking + BM25/TF-IDF hybrid retrieval, served by a FastAPI backend and a serverless API from the same module.
+  Source: <a href="https://github.com/niikhiljha/raglens" rel="noopener">github.com/niikhiljha/raglens</a>
+</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let lastResult = null, lastMode = "evaluate";
+
+const SAMPLE_DOCS = [
+ {title:"Refund Policy", text:"Customers can request a refund within 30 days of purchase. Refunds are issued to the original payment method within five business days after approval. Digital goods are refundable only if they have not been downloaded or activated. Shipping charges are non-refundable unless the item arrived damaged or defective.\n\nTo start a refund, open your orders page and choose the item. You will receive a return label by email. Once the warehouse confirms receipt, the refund is processed automatically."},
+ {title:"Shipping Guide", text:"Orders ship within two business days from the Delhi warehouse. Standard delivery takes three to five business days across India. Express delivery is available in metro cities for an additional fee of 199 rupees and arrives the next business day.\n\nInternational shipping is available to 40 countries. Customs duties are calculated at checkout and paid by the customer. Tracking links are sent by SMS and email as soon as the parcel leaves the warehouse."},
+ {title:"Warranty Terms", text:"Every device includes a one year warranty covering manufacturing defects in materials and workmanship. Accidental damage, liquid damage and cracked screens are covered only under the premium protection plan, which can be added within 30 days of purchase.\n\nWarranty claims require the original invoice and the device serial number. Repairs take seven to ten business days. If a device cannot be repaired, it is replaced with a refurbished unit of the same model."},
+ {title:"Account Security", text:"Accounts are protected with two factor authentication using an authenticator app or SMS codes. Passwords must be at least twelve characters and cannot reuse any of your last five passwords.\n\nIf you notice a sign in you do not recognise, revoke all sessions from the security page and reset your password immediately. Our team will never ask for your password or one time codes by phone or email."},
+];
+const SAMPLE_QUERIES = [
+ {question:"How long do I have to request a refund and where does the money go?", expected:"Refund Policy", keywords:"30 days, original payment method"},
+ {question:"How fast is express delivery and what does it cost?", expected:"Shipping Guide", keywords:"199 rupees, next business day"},
+ {question:"Does the warranty cover a cracked screen?", expected:"Warranty Terms", keywords:"premium protection plan"},
+ {question:"What should I do if I see a sign in I do not recognise?", expected:"Account Security", keywords:"revoke all sessions, reset your password"},
+ {question:"Are shipping charges refunded for a damaged item?", expected:"Refund Policy", keywords:"damaged"},
+];
+
+function docCard(doc={title:"",text:""}) {
+  const el = document.createElement("div"); el.className = "doc";
+  el.innerHTML = `<div class="row"><input class="title-input d-title" placeholder="Document title" value="${esc(doc.title)}">
+    <button type="button" class="small danger d-remove">Remove</button></div>
+    <textarea class="d-text" placeholder="Paste document text…" style="margin-top:8px">${esc(doc.text)}</textarea>`;
+  el.querySelector(".d-remove").onclick = () => el.remove();
+  return el;
+}
+function queryCard(q={question:"",expected:"",keywords:""}) {
+  const el = document.createElement("div"); el.className = "query";
+  el.innerHTML = `<div class="row"><input class="title-input q-question" placeholder="Question" value="${esc(q.question)}">
+    <button type="button" class="small danger q-remove">Remove</button></div>
+    <div class="two" style="margin-top:8px">
+      <input class="q-expected" placeholder="Expected document title" value="${esc(q.expected)}">
+      <input class="q-keywords" placeholder="Keywords, comma separated" value="${esc(q.keywords)}">
+    </div>`;
+  el.querySelector(".q-remove").onclick = () => el.remove();
+  return el;
+}
+function configForm(id, defaults) {
+  const el = $(id);
+  el.innerHTML = `
+    <label>Chunking strategy</label>
+    <select class="c-strategy">
+      <option value="recursive">Recursive (paragraph → sentence)</option>
+      <option value="paragraph">Paragraph</option>
+      <option value="sentence">Sentence</option>
+      <option value="fixed">Fixed size</option>
+    </select>
+    <div class="two">
+      <div><label>Chunk size <b class="c-size-v"></b> chars</label>
+        <input type="range" class="c-size" min="120" max="2400" step="40"></div>
+      <div><label>Overlap <b class="c-overlap-v"></b> chars</label>
+        <input type="range" class="c-overlap" min="0" max="400" step="10"></div>
+      <div><label>Top-k retrieved <b class="c-k-v"></b></label>
+        <input type="range" class="c-k" min="1" max="10" step="1"></div>
+      <div><label>BM25 weight α <b class="c-alpha-v"></b> (rest = TF-IDF)</label>
+        <input type="range" class="c-alpha" min="0" max="1" step="0.05"></div>
+    </div>`;
+  el.querySelector(".c-strategy").value = defaults.strategy;
+  const bind = (cls, val, fmt) => {
+    const input = el.querySelector(cls), label = el.querySelector(cls + "-v");
+    input.value = val; label.textContent = fmt(val);
+    input.oninput = () => label.textContent = fmt(input.value);
+  };
+  bind(".c-size", defaults.chunk_size, v => v);
+  bind(".c-overlap", defaults.overlap, v => v);
+  bind(".c-k", defaults.top_k, v => v);
+  bind(".c-alpha", defaults.alpha, v => Number(v).toFixed(2));
+  return () => ({
+    strategy: el.querySelector(".c-strategy").value,
+    chunk_size: Number(el.querySelector(".c-size").value),
+    overlap: Number(el.querySelector(".c-overlap").value),
+    top_k: Number(el.querySelector(".c-k").value),
+    alpha: Number(el.querySelector(".c-alpha").value),
+  });
+}
+const readConfigA = configForm("configA", {strategy:"recursive",chunk_size:600,overlap:80,top_k:3,alpha:0.5});
+const readConfigB = configForm("configB", {strategy:"fixed",chunk_size:240,overlap:0,top_k:3,alpha:0.5});
+
+function readDocs() {
+  return [...document.querySelectorAll("#docs .doc")].map(el => ({
+    title: el.querySelector(".d-title").value.trim(),
+    text: el.querySelector(".d-text").value.trim(),
+  })).filter(d => d.text);
+}
+function readQueries() {
+  return [...document.querySelectorAll("#queries .query")].map(el => ({
+    question: el.querySelector(".q-question").value.trim(),
+    expected_docs: el.querySelector(".q-expected").value.split(",").map(s=>s.trim()).filter(Boolean),
+    keywords: el.querySelector(".q-keywords").value.split(",").map(s=>s.trim()).filter(Boolean),
+  })).filter(q => q.question);
+}
+function setStatus(msg, isError=false) {
+  const s = $("status"); s.textContent = msg; s.className = isError ? "error" : "";
+}
+async function api(payload) {
+  const res = await fetch("/api/evaluate", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+function highlight(text, terms) {
+  let out = esc(text);
+  for (const t of terms.filter(Boolean).sort((a,b)=>b.length-a.length)) {
+    out = out.replace(new RegExp("(" + t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&") + ")", "ig"), "<mark>$1</mark>");
+  }
+  return out;
+}
+const pct = v => v === null || v === undefined ? "—" : Math.round(v*100) + "%";
+
+function renderResults(result, mode) {
+  const a = mode === "compare" ? result.a : result;
+  const b = mode === "compare" ? result.b : null;
+  $("results").style.display = "block";
+  $("resultsTitle").textContent = b ? "Results — A vs B" : "Results";
+  $("corpusLine").textContent =
+    `${a.corpus.documents} documents → ${a.corpus.chunks} chunks (avg ${a.corpus.avg_chunk_chars} chars, ` +
+    `vocabulary ${a.corpus.vocabulary}) · indexed in ${a.corpus.index_ms} ms` +
+    (b ? ` · B: ${b.corpus.chunks} chunks (avg ${b.corpus.avg_chunk_chars} chars)` : "");
+  const defs = [
+    ["recall_at_k","Recall@k"],["precision_at_k","Precision@k"],["hit_rate","Hit Rate"],
+    ["mrr","MRR"],["keyword_coverage","Keyword coverage"],
+  ];
+  $("metricCards").innerHTML = defs.map(([key,label]) => {
+    let delta = "";
+    if (b && result.deltas[key] !== null) {
+      const d = result.deltas[key];
+      delta = `<div class="d ${d>0?"up":d<0?"down":"flat"}">B ${pct(b.metrics[key])} (${d>0?"+":""}${Math.round(d*100)} pts)</div>`;
+    }
+    return `<div class="metric"><div class="v">${pct(a.metrics[key])}</div><div class="k">${label}${b?" · A":""}</div>${delta}</div>`;
+  }).join("") + `<div class="metric"><div class="v">${a.metrics.avg_latency_ms} ms</div>
+    <div class="k">Avg query latency (p95 ${a.metrics.p95_latency_ms} ms)</div></div>`;
+
+  $("chart").innerHTML = defs.map(([key,label]) => {
+    const va = (a.metrics[key] ?? 0) * 100;
+    let rows = `<div class="bar-row"><span>${label}${b?" · A":""}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${va}%"></div></div><span>${pct(a.metrics[key])}</span></div>`;
+    if (b) {
+      const vb = (b.metrics[key] ?? 0) * 100;
+      rows += `<div class="bar-row"><span>${label} · B</span>
+        <div class="bar-track"><div class="bar-fill b" style="width:${vb}%"></div></div><span>${pct(b.metrics[key])}</span></div>`;
+    }
+    return rows;
+  }).join("");
+
+  const rows = a.queries.map((q,i) => {
+    const qb = b ? b.queries[i] : null;
+    const hits = q.hits.map(h => `<div class="hitbox"><div class="meta">#${h.rank} · ${esc(h.doc_title)} · ${esc(h.chunk_id)}
+      · score ${h.score} (BM25 ${h.bm25}, cosine ${h.cosine})</div>${highlight(h.text, q.keywords)}</div>`).join("")
+      || `<div class="hitbox">No chunks retrieved.</div>`;
+    return `<tr>
+      <td><b>${esc(q.question)}</b><br><span style="color:var(--muted)">expects ${esc(q.expected_docs.join(", ")||"—")}</span>
+        <details><summary>Retrieved chunks (${q.hits.length})</summary>${hits}</details></td>
+      <td><span class="pill ${q.hit?"hit":"miss"}">${q.hit?"hit":"miss"}</span>${qb?`<br><span class="pill ${qb.hit?"hit":"miss"}">B ${qb.hit?"hit":"miss"}</span>`:""}</td>
+      <td>${pct(q.recall_at_k)}${qb?`<br>B ${pct(qb.recall_at_k)}`:""}</td>
+      <td>${q.reciprocal_rank}${qb?`<br>B ${qb.reciprocal_rank}`:""}</td>
+      <td>${pct(q.keyword_coverage)}${qb?`<br>B ${pct(qb.keyword_coverage)}`:""}</td>
+      <td>${q.latency_ms} ms</td></tr>`;
+  }).join("");
+  $("queryTable").innerHTML = `<tr><th>Question</th><th>Hit</th><th>Recall@k</th><th>RR</th><th>Keywords</th><th>Latency</th></tr>` + rows;
+  $("chunkPreview").innerHTML = a.chunk_preview.map(c =>
+    `<div class="hitbox"><div class="meta">${esc(c.doc_title)} · ${esc(c.id)} · ${c.text.length} chars</div>${esc(c.text)}</div>`).join("");
+  $("results").scrollIntoView({behavior:"smooth", block:"start"});
+}
+
+$("addDoc").onclick = () => $("docs").appendChild(docCard());
+$("addQuery").onclick = () => $("queries").appendChild(queryCard());
+$("clearDocs").onclick = () => { $("docs").innerHTML = ""; $("docs").appendChild(docCard()); };
+$("loadSample").onclick = () => { $("docs").innerHTML=""; SAMPLE_DOCS.forEach(d => $("docs").appendChild(docCard(d))); setStatus("Sample corpus loaded."); };
+$("loadSampleQ").onclick = () => { $("queries").innerHTML=""; SAMPLE_QUERIES.forEach(q => $("queries").appendChild(queryCard(q))); setStatus("Sample questions loaded."); };
+$("uploadBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async e => {
+  for (const file of e.target.files) {
+    const text = await file.text();
+    $("docs").appendChild(docCard({title: file.name.replace(/\.(txt|md)$/i,""), text}));
+  }
+  setStatus(`${e.target.files.length} file(s) added to the corpus.`);
+  e.target.value = "";
+};
+$("compareToggle").onchange = e => $("configBWrap").classList.toggle("hidden", !e.target.checked);
+
+$("runBtn").onclick = async () => {
+  const documents = readDocs(), queries = readQueries();
+  if (!documents.length) return setStatus("Add at least one document with text.", true);
+  if (!queries.length) return setStatus("Add at least one evaluation question.", true);
+  const compare = $("compareToggle").checked;
+  $("runBtn").disabled = true; setStatus("Running evaluation…");
+  try {
+    const payload = compare
+      ? {action:"compare", documents, queries, config_a:readConfigA(), config_b:readConfigB()}
+      : {action:"evaluate", documents, queries, config:readConfigA()};
+    lastResult = await api(payload); lastMode = compare ? "compare" : "evaluate";
+    renderResults(lastResult, lastMode);
+    ["exportJson","exportCsv","copyReport"].forEach(id => $(id).disabled = false);
+    setStatus("Evaluation complete.");
+  } catch (err) { setStatus(err.message, true); }
+  $("runBtn").disabled = false;
+};
+
+$("adhocBtn").onclick = async () => {
+  const documents = readDocs(), query = $("adhoc").value.trim();
+  if (!documents.length) return setStatus("Add at least one document first.", true);
+  if (!query) return setStatus("Type a query to search.", true);
+  $("adhocBtn").disabled = true;
+  try {
+    const r = await api({action:"search", documents, query, config:readConfigA()});
+    $("adhocResults").innerHTML =
+      `<p class="hint">${r.hits.length} chunk(s) from ${r.chunks} indexed · ${r.latency_ms} ms</p>` +
+      (r.hits.map(h => `<div class="hitbox"><div class="meta">#${h.rank} · ${esc(h.doc_title)} · score ${h.score}</div>${esc(h.text)}</div>`).join("")
+       || `<div class="hitbox">Nothing matched that query.</div>`);
+  } catch (err) { setStatus(err.message, true); }
+  $("adhocBtn").disabled = false;
+};
+$("adhoc").addEventListener("keydown", e => { if (e.key === "Enter") $("adhocBtn").click(); });
+
+function download(name, content, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], {type}));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+$("exportJson").onclick = () => lastResult && download("raglens-results.json", JSON.stringify(lastResult, null, 2), "application/json");
+$("exportCsv").onclick = () => {
+  if (!lastResult) return;
+  const a = lastMode === "compare" ? lastResult.a : lastResult;
+  const rows = [["question","expected_docs","hit","recall_at_k","precision_at_k","reciprocal_rank","keyword_coverage","latency_ms"],
+    ...a.queries.map(q => [q.question, q.expected_docs.join(";"), q.hit, q.recall_at_k, q.precision_at_k, q.reciprocal_rank, q.keyword_coverage, q.latency_ms])];
+  download("raglens-results.csv", rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g,'""')}"`).join(",")).join("\n"), "text/csv");
+};
+$("copyReport").onclick = async () => {
+  if (!lastResult) return;
+  const a = lastMode === "compare" ? lastResult.a : lastResult;
+  const b = lastMode === "compare" ? lastResult.b : null;
+  const line = (label, key) => `| ${label} | ${pct(a.metrics[key])} |${b ? ` ${pct(b.metrics[key])} |` : ""}`;
+  const md = [`# RAGLens evaluation report`, ``,
+    `Corpus: ${a.corpus.documents} documents, ${a.corpus.chunks} chunks. Config A: ${JSON.stringify(a.config)}` +
+    (b ? ` · Config B: ${JSON.stringify(b.config)}` : ""), ``,
+    `| Metric | A |${b ? " B |" : ""}`, `|---|---|${b ? "---|" : ""}`,
+    line("Recall@k","recall_at_k"), line("Precision@k","precision_at_k"),
+    line("Hit Rate","hit_rate"), line("MRR","mrr"), line("Keyword coverage","keyword_coverage"),
+    ``, `Generated with RAGLens — https://raglens-lab-nine.vercel.app`].join("\n");
+  try { await navigator.clipboard.writeText(md); setStatus("Markdown report copied to clipboard."); }
+  catch { download("raglens-report.md", md, "text/markdown"); setStatus("Clipboard unavailable — report downloaded instead."); }
+};
+
+// Start ready to run: sample corpus + questions preloaded.
+SAMPLE_DOCS.forEach(d => $("docs").appendChild(docCard(d)));
+SAMPLE_QUERIES.forEach(q => $("queries").appendChild(queryCard(q)));
+</script>
+</body>
+</html>
